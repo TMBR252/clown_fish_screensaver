@@ -799,6 +799,7 @@ def main(argv=None):
     bare = False             # the whole reef, as the original had it
     icon_margin = 0.0        # not needed: the icons are drawn on top of us
     over_icons = False
+    forced_behind = False   # --behind-icons: the user's choice beats the probe
     passthrough = []
     i = 0
     while i < len(argv):
@@ -824,7 +825,8 @@ def main(argv=None):
         elif argv[i] == "--reef":
             bare = False; passthrough.append(argv[i]); i += 1
         elif argv[i] == "--behind-icons":
-            keyed = False; over_icons = False; passthrough.append(argv[i]); i += 1
+            keyed = False; over_icons = False; forced_behind = True
+            passthrough.append(argv[i]); i += 1
         elif argv[i] == "--host" and i + 1 < len(argv):
             host_pref = argv[i + 1]; passthrough += argv[i:i + 2]; i += 2
         elif argv[i] == "--over-icons":
@@ -836,7 +838,7 @@ def main(argv=None):
         else:
             i += 1
 
-    if not keyed and not over_icons and icon_view_is_layered():
+    if not keyed and not over_icons and not forced_behind and icon_view_is_layered():
         # see icon_view_is_layered: behind-the-icons cannot work on this build
         keyed = True
         print("note: the icon view is layered on this Windows build, so behind-the-icons"

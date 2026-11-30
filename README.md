@@ -242,6 +242,14 @@ the `WS_EX_LAYERED` fix cured on 24H2, arriving this time from the opposite dire
 Every check passes: the window is visible, correctly sized, correctly parented, below
 the icons, and full of fish. It is simply never composited.
 
+GDI does not rescue it either. The obvious idea is that OpenGL fails only because it
+presents through its own swap chain, so a plain GDI blit into the same child window
+ought to land in the parent's surface. It does not. Tested both placements with the
+CPU renderer blitting at 11 to 14 fps for a minute: a child of `DefView` and a child
+of `Progman` each drew every frame and neither appeared. On this build nothing
+parented into the desktop composites at all, by any drawing API, so there is no
+behind-the-icons arrangement left to find.
+
 `icon_view_is_layered()` tests for this and falls back to the keyed overlay: a
 top-level window at the bottom of the z-order with black keyed out, so the icons and
 the wallpaper show through the gaps and ordinary windows still sit on top. It costs
