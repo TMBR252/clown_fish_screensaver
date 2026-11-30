@@ -225,6 +225,32 @@ of time here:
   hands it back and Explorer destroys it. The classic recipe sends both, which leaves
   you re-parenting into a dead window. Send only `lParam=1`.
 
+### ...and then they took it away again (26300.10075)
+
+A cumulative update on 30 November 2026 made **`SHELLDLL_DefView` a layered window**,
+and that removes behind-the-icons entirely. Both routes fail, for one reason: an
+OpenGL window draws through its own swap chain, which never reaches a layered parent's
+composition surface.
+
+| where we sat | what happens now |
+| --- | --- |
+| child of `Progman`, below `DefView` | `DefView` is opaque across the whole desktop, so we are under a lid |
+| child of `DefView` itself | our pixels never enter its surface |
+
+Both render at a full 24 fps and show nothing whatsoever, which is exactly the symptom
+the `WS_EX_LAYERED` fix cured on 24H2, arriving this time from the opposite direction.
+Every check passes: the window is visible, correctly sized, correctly parented, below
+the icons, and full of fish. It is simply never composited.
+
+`icon_view_is_layered()` tests for this and falls back to the keyed overlay: a
+top-level window at the bottom of the z-order with black keyed out, so the icons and
+the wallpaper show through the gaps and ordinary windows still sit on top. It costs
+nothing measurable, at 23.8 fps and 4.7 ms a frame.
+
+A screen capture is no help in diagnosing any of this. GDI cannot see a layered desktop
+child, so `ImageGrab` and friends return a black desktop whether the window is being
+composited or not. Trust `PrintWindow` on the window itself, and your eyes.
+
 Two more things worth knowing if you touch that code:
 
 - **Only ask for the `WorkerW` if one is not already there.** Asking again makes the
@@ -240,8 +266,11 @@ to be solid.
 
 ## Known limits
 
-- On Windows the behind-the-icons path is verified on build 26300. Other builds take
-  one of the documented fallbacks, and the log says which one you got.
+- On Windows, behind-the-icons worked on build 26300 and stopped working on
+  26300.10075, which made the icon view layered. The tank detects that and uses the
+  keyed overlay instead; the log says which one you got. The practical difference is
+  that the fish now draws in front of the icons rather than behind them, though only
+  where its glyphs actually land, since the black is keyed out.
 - macOS is written but unverified, as above. There is no Linux backend: the renderer is
   portable, but nothing yet knows how to get behind an X11 or Wayland desktop.
 - Tested at 100% display scaling. Per-monitor DPI awareness is set, but mixed-scaling

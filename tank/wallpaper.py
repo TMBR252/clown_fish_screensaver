@@ -274,6 +274,31 @@ def _resolve_host():
     return None, "no desktop host found"
 
 
+def icon_view_is_layered():
+    """Is SHELLDLL_DefView a layered window?
+
+    A cumulative update to 26300 (seen first on .10075, 30 November 2026) made the
+    desktop icon view layered. That quietly kills both ways of getting behind the
+    icons, for the same reason: an OpenGL window renders through its own swap chain,
+    which never reaches a layered parent's composition surface.
+
+        a child of Progman, below DefView -> DefView is opaque over the whole desktop
+        a child of DefView itself         -> our pixels never enter its surface
+
+    Both render at full speed and show nothing at all, which is the same symptom the
+    WS_EX_LAYERED fix cured on 24H2, from the opposite cause. When this is true the
+    only arrangement left is the keyed overlay: a top-level window at the bottom of
+    the z-order, black keyed out, so the icons and wallpaper show through the gaps.
+    """
+    pm = user32.FindWindowW("Progman", None)
+    if not pm:
+        return False
+    dv = user32.FindWindowExW(pm, None, "SHELLDLL_DefView", None)
+    if not dv:
+        return False
+    return bool(user32.GetWindowLongW(dv, GWL_EXSTYLE) & WS_EX_LAYERED)
+
+
 def defview_host():
     """Inside the icon view itself, beneath the list of icons.
 
@@ -769,6 +794,13 @@ def main(argv=None):
             no_gl = True; passthrough.append(argv[i]); i += 1
         elif argv[i] == "--solid":
             keyed = False; passthrough.append(argv[i]); i += 1
+        elif argv[i] == "--overlay":
+            # Keyed transparent on black, over the desktop: the only arrangement left
+            # once SHELLDLL_DefView is layered, because a GL child never reaches a
+            # layered parent's composition surface. The icons show through the black.
+            keyed = True; passthrough.append(argv[i]); i += 1
+        elif argv[i] == "--bare":
+            bare = True; passthrough.append(argv[i]); i += 1
         elif argv[i] == "--icon-margin" and i + 1 < len(argv):
             icon_margin = float(argv[i + 1]); passthrough += argv[i:i + 2]; i += 2
         elif argv[i] == "--reef":
@@ -785,6 +817,12 @@ def main(argv=None):
             monitor = int(argv[i + 1]); i += 2
         else:
             i += 1
+
+    if not keyed and not over_icons and icon_view_is_layered():
+        # see icon_view_is_layered: behind-the-icons cannot work on this build
+        keyed = True
+        print("note: the icon view is layered on this Windows build, so behind-the-icons"
+              " is not available; using the keyed overlay instead", flush=True)
 
     dpi_aware()
     mons = monitors()
