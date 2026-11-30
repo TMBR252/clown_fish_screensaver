@@ -59,6 +59,7 @@ WS_EX_TRANSPARENT, WS_EX_LAYERED = 0x00000020, 0x00080000
 SW_SHOWNOACTIVATE = 4
 HWND_BOTTOM = 1
 SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x0010, 0x0040
+SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
 LWA_COLORKEY, LWA_ALPHA = 0x01, 0x02
 PM_REMOVE = 0x0001
 WM_DESTROY, WM_CLOSE, WM_HOTKEY, WM_QUIT = 0x0002, 0x0010, 0x0312, 0x0012
@@ -554,6 +555,10 @@ class Wallpaper:
             user32.SetWindowPos(self.hwnd, after, self.child_x, self.child_y,
                                 self.w, self.h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
         user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+        # SW_SHOWNOACTIVATE does not activate the window, but it does raise it to the
+        # top of the z-order, which undoes the HWND_BOTTOM above. A keyed overlay left
+        # on top paints the reef over every open window. Sink it again, afterwards.
+        self._sink()
         # Only one process can hold a given hotkey; whichever wins it stops them all.
         self.owns_hotkey = bool(user32.RegisterHotKey(
             None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x46))
@@ -585,6 +590,18 @@ class Wallpaper:
         _p = time.perf_counter()
         self.gl.present()
         self.presented += time.perf_counter() - _p
+
+    def _sink(self):
+        """Put a top-level overlay back at the bottom of the z-order.
+
+        Only for the top-level arrangements. A child of the desktop is ordered among
+        its siblings and must not be touched, or it drops below whatever paints the
+        wallpaper and is never seen again.
+        """
+        if self.behind_icons or not self.hwnd:
+            return
+        user32.SetWindowPos(self.hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_DESTROY:
@@ -677,6 +694,7 @@ class Wallpaper:
             # taking our window with it; move into the new one and carry on
             if now - check > 2.0:
                 check = now
+                self._sink()          # stay under every ordinary window
                 # starting at login can beat the display driver; a context that failed
                 # then would otherwise leave us on the CPU renderer for the whole session
                 if (not self.tank.on_gpu and not self.no_gl and self.gl_tries < 6
