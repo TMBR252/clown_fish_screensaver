@@ -225,39 +225,38 @@ of time here:
   hands it back and Explorer destroys it. The classic recipe sends both, which leaves
   you re-parenting into a dead window. Send only `lParam=1`.
 
-### ...and then they took it away again (26300.10075)
+### The wallpaper layer has to exist (the one that cost an evening)
 
-A cumulative update on 30 November 2026 made **`SHELLDLL_DefView` a layered window**,
-and that removes behind-the-icons entirely. Both routes fail, for one reason: an
-OpenGL window draws through its own swap chain, which never reaches a layered parent's
-composition surface.
+All of the above is necessary and none of it is sufficient. The arrangement only
+works while **Progman actually has its `WorkerW` child**, the layer the wallpaper is
+painted on. Our window sits in the gap between the icon view and that layer:
 
-| where we sat | what happens now |
-| --- | --- |
-| child of `Progman`, below `DefView` | `DefView` is opaque across the whole desktop, so we are under a lid |
-| child of `DefView` itself | our pixels never enter its surface |
+```
+Progman
+├── SHELLDLL_DefView     the icons
+├── AsciiClownfishTank   us
+└── WorkerW              the wallpaper layer
+```
 
-Both render at a full 24 fps and show nothing whatsoever, which is exactly the symptom
-the `WS_EX_LAYERED` fix cured on 24H2, arriving this time from the opposite direction.
-Every check passes: the window is visible, correctly sized, correctly parented, below
-the icons, and full of fish. It is simply never composited.
+Take the `WorkerW` away and nothing else changes. The window is still created, still
+layered, still parented to Progman, still placed under `SHELLDLL_DefView`, still the
+right size, still rendering a full 24 frames a second. `GetWindowRect` is right,
+`IsWindowVisible` is true, `PrintWindow` returns the fish. It is simply never
+composited, and the desktop stays black.
 
-GDI does not rescue it either. The obvious idea is that OpenGL fails only because it
-presents through its own swap chain, so a plain GDI blit into the same child window
-ought to land in the parent's surface. It does not. Tested both placements with the
-CPU renderer blitting at 11 to 14 fps for a minute: a child of `DefView` and a child
-of `Progman` each drew every frame and neither appeared. On this build nothing
-parented into the desktop composites at all, by any drawing API, so there is no
-behind-the-icons arrangement left to find.
+**Explorer only creates the `WorkerW` when it has a wallpaper to paint.** Turn the
+desktop background off, or reboot with it already off, and the layer is absent from
+the start. That is how this breaks with no change to the code at all: same build,
+same arrangement, one window missing from the tree.
 
-`icon_view_is_layered()` tests for this and falls back to the keyed overlay: a
-top-level window at the bottom of the z-order with black keyed out, so the icons and
-the wallpaper show through the gaps and ordinary windows still sit on top. It costs
-nothing measurable, at 23.8 fps and 4.7 ms a frame.
+`ensure_wallpaper_layer()` checks for it and asks Explorer with `0x052C` when it is
+not there. The rules for that message are in "0x052C is reference counted" below, and
+they matter more here: send it only when the layer is genuinely missing.
 
-A screen capture is no help in diagnosing any of this. GDI cannot see a layered desktop
-child, so `ImageGrab` and friends return a black desktop whether the window is being
-composited or not. Trust `PrintWindow` on the window itself, and your eyes.
+A screen capture is no help diagnosing any of this. GDI cannot see a layered desktop
+child, so `ImageGrab` and friends hand back a black desktop whether the window is
+composited or not. `PrintWindow` on the window itself shows what it is drawing, which
+is not the same question. In the end only looking at the screen settles it.
 
 Two more things worth knowing if you touch that code:
 
@@ -274,11 +273,10 @@ to be solid.
 
 ## Known limits
 
-- On Windows, behind-the-icons worked on build 26300 and stopped working on
-  26300.10075, which made the icon view layered. The tank detects that and uses the
-  keyed overlay instead; the log says which one you got. The practical difference is
-  that the fish now draws in front of the icons rather than behind them, though only
-  where its glyphs actually land, since the black is keyed out.
+- On Windows the behind-the-icons path is verified on build 26300.10075. It needs
+  Progman's wallpaper `WorkerW` to exist, and the tank asks Explorer to create it when
+  it does not. Other builds take one of the documented fallbacks and the log says
+  which one you got.
 - macOS is written but unverified, as above. There is no Linux backend: the renderer is
   portable, but nothing yet knows how to get behind an X11 or Wayland desktop.
 - Tested at 100% display scaling. Per-monitor DPI awareness is set, but mixed-scaling

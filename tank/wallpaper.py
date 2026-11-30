@@ -315,12 +315,61 @@ def defview_host():
     return (dv, "inside SHELLDLL_DefView") if dv else (None, "no icon view")
 
 
+def wallpaper_layer(progman):
+    """Progman's WorkerW child: the layer the wallpaper is painted on."""
+    return user32.FindWindowExW(progman, None, "WorkerW", None)
+
+
+def ensure_wallpaper_layer(progman):
+    """Make sure Progman has its WorkerW child, asking Explorer for it if not.
+
+    This is the whole thing on 24H2 and later, and it is easy to miss because
+    everything else looks correct without it. The icons live in Progman, and a
+    layered child of Progman slotted under SHELLDLL_DefView is the arrangement that
+    works -- but only while the wallpaper WorkerW exists beneath it. With no WorkerW
+    there is no wallpaper layer, and a child sitting in that gap renders at full
+    speed and is never composited: visible, correctly placed, correctly styled,
+    full of fish, and not on screen.
+
+    Explorer creates the WorkerW when it has a wallpaper to paint. Turn the desktop
+    background off, or reboot with it already off, and the layer is simply absent.
+    That is how this broke after a restart having worked for weeks, with no change
+    to the code: same build, same arrangement, one missing window.
+
+    0x052C with lParam 1 asks for it. Never send lParam 0, and never send it when the
+    layer is already there: that hands the WorkerW back, and Explorer destroys it a
+    moment later along with every window living inside it.
+    """
+    if not progman:
+        return None
+    worker = wallpaper_layer(progman)
+    if worker:
+        return worker
+    res = ctypes.c_size_t()
+    user32.SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1,
+                               SMTO_NORMAL, 2000, ctypes.byref(res))
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        worker = wallpaper_layer(progman)
+        if worker:
+            return worker
+        time.sleep(0.1)
+    return None
+
+
 def progman_host():
-    """Progman itself. Its own children (the icon view) do composite on builds where
-    WorkerW's children do not, so this is worth trying before giving up and covering
-    the icons with a top-level window."""
+    """Progman itself, with its wallpaper layer present.
+
+    Its own children composite on builds where WorkerW's children do not, so we live
+    here and slot in beneath the icon view. ensure_wallpaper_layer is not optional:
+    see its docstring for what goes wrong without it.
+    """
     pm = user32.FindWindowW("Progman", None)
-    return (pm, "Progman directly") if pm else (None, "no Progman")
+    if not pm:
+        return None, "no Progman"
+    worker = ensure_wallpaper_layer(pm)
+    return pm, ("Progman directly" if worker
+                else "Progman directly (NO wallpaper layer: probably invisible)")
 
 
 def find_wallpaper_host(wait=0.0):
@@ -837,12 +886,6 @@ def main(argv=None):
             monitor = int(argv[i + 1]); i += 2
         else:
             i += 1
-
-    if not keyed and not over_icons and not forced_behind and icon_view_is_layered():
-        # see icon_view_is_layered: behind-the-icons cannot work on this build
-        keyed = True
-        print("note: the icon view is layered on this Windows build, so behind-the-icons"
-              " is not available; using the keyed overlay instead", flush=True)
 
     dpi_aware()
     mons = monitors()
